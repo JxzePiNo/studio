@@ -1,6 +1,7 @@
 import type { PlatformConfig } from "./platform-config";
 import type { StudyDocument, SlideData, ExamFolder } from "./types";
 import type { SavedStudySession } from "./study-history";
+export interface AdminStudyRank { uid: string; name: string; email: string; durationMs: number }
 export interface UsageModel { model: string; input: number; cached: number; output: number; total: number; calls: number; unknown: number; textInput?: number; imageInput?: number; detailedCalls?: number }
 export interface UsageSummary { models: Record<string, UsageModel>; calls: number; errors: number; firstRecordedAt: string; lastRecordedAt: string }
 export interface AdminUser { uid: string; email: string; name: string; disabled: boolean; verified: boolean; createdAt: string; lastLoginAt: string | null; lastVisitAt: string | null; usage: UsageSummary | null; files: { count: number; bytes: number; pages: number }; activity: { questions?: number; lastVisitAt?: string } | null }
