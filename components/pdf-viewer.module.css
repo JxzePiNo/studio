@@ -1,0 +1,43 @@
+.textLayer {
+  position: absolute;
+  inset: 0;
+  margin-inline: auto;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  user-select: text;
+}
+
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+
+.textLayer ::selection {
+  color: transparent;
+  background: #568ce459;
+}
+
+.hint {
+  position: fixed;
+  z-index: 155;
+  transform: translate(-50%, -100%);
+  max-width: min(280px, calc(100vw - 16px));
+  width: max-content;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 5px 20px #17203325;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
