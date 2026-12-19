@@ -59,7 +59,15 @@ export function retryableAnalysisError(error: unknown): boolean {
 export function openaiError(error: unknown): { error: string; status: number } | undefined {
   if (error instanceof OpenAI.APIConnectionError) return { error: "Connessione a OpenAI non riuscita o tempo scaduto. Riprova.", status: 504 };
   if (error instanceof OpenAI.APIError) {
-    const message = error.status === 429 ? "Limite API raggiunto. Attendi e riprova, oppure controlla quota e fatturazione su OpenAI Platform." : error.status === 401 || error.status === 403 ? "Controlla la chiave OpenAI e i permessi del progetto." : error.status === 400 || error.status === 404 ? "Controlla che OPENAI_MODEL sia disponibile e supporti PDF e risposte strutturate." : "OpenAI non è disponibile. Riprova tra poco.";
+    if (error.status === 400 || error.status === 404) {
+      console.warn("OpenAI request rejected", { status: error.status, code: error.code, param: error.param, requestId: error.requestID });
+      const detail = [error.code, error.param, error.requestID].filter(x => typeof x === "string" && /^[a-zA-Z0-9_.\[\]-]{1,100}$/.test(x)).join(" / ");
+      const reason = error.code === "model_not_found" ? "Modello OpenAI non disponibile."
+        : error.code === "context_length_exceeded" ? "Troppo materiale. Restringi la domanda a una pagina."
+        : "OpenAI ha rifiutato la richiesta.";
+      return { error: reason + " (OpenAI " + error.status + (detail ? " / " + detail : "") + ")", status: 502 };
+    }
+    const message = error.status === 429 ? "Limite API raggiunto. Attendi e riprova, oppure controlla quota e fatturazione su OpenAI Platform." : error.status === 401 || error.status === 403 ? "Controlla la chiave OpenAI e i permessi del progetto." : "OpenAI non è disponibile. Riprova tra poco.";
     return { error: message, status: 502 };
   }
 }

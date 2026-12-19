@@ -8,6 +8,7 @@ export const pricingCheckedAt = "2026-11-17";
 export const pricingSource = "https://developers.openai.com/api/docs/pricing";
 export type TokenRate = { input: number; cached: number; output: number };
 export const officialTextRates: Record<string, TokenRate> = {
+  "gpt-6.2-sol": { input: 2, cached: 0.1, output: 10 },
   "gpt-4.1-mini": { input: 0.4, cached: 0.1, output: 1.6 },
   "gpt-4.1-mini-2025-04-14": { input: 0.4, cached: 0.1, output: 1.6 },
 };
