@@ -6,7 +6,9 @@ import { ragKey, ragRecord, writeRagRecord, savedRagText, saveRagText, withRagLe
 import { recordRagStorage } from "./rag-metering";
 
 const client = () => new OpenAI({ apiKey: process.env.OPENAI_API_KEY, project: process.env.OPENAI_PROJECT_ID, organization: process.env.OPENAI_ORG_ID, timeout: 60_000, maxRetries: 0 });
-const usable = (value: RagRecord) => value.ready && value.fileId && value.vectorStoreId && (value.createdAt || 0) > Date.now() - 29 * 86400_000;
+const retentionDays = 30;
+const retentionMs = retentionDays * 86400_000;
+const usable = (value: RagRecord) => value.ready && value.fileId && value.vectorStoreId && (value.createdAt || 0) > Date.now() - retentionMs;
 const pending = new Map<string, Promise<{ record: RagRecord; index: PdfTextIndex }>>();
 export const ragMarker = (page: number) => `[[PDF_PAGE_${String(page).padStart(6, "0")}]]`;
 
@@ -33,19 +35,19 @@ async function ensureIndex(bytes: Uint8Array, signal?: AbortSignal) {
         if (!Object.values(index.pages).some(text => text.trim().length >= 12)) return { record: {}, index };
         if (usable(record)) return { record, index };
         const api = client();
-        if (record.createdAt && record.createdAt < Date.now() - 29 * 86400_000) {
+        if (record.createdAt && record.createdAt <= Date.now() - retentionMs) {
           if (record.vectorStoreId) await api.vectorStores.delete(record.vectorStoreId).catch(ignoreMissing);
           if (record.fileId) await api.files.delete(record.fileId).catch(ignoreMissing);
           record = { owner: record.owner, leaseUntil: record.leaseUntil };
         }
         // Checkpoint each provider resource so interrupted requests can resume.
         if (!record.fileId) {
-          const file = await api.files.create({ file: await toFile(Buffer.from(ragText(index)), "materiale.txt", { type: "text/plain" }), purpose: "assistants", expires_after: { anchor: "created_at", seconds: 30 * 86400 } }, { signal });
+          const file = await api.files.create({ file: await toFile(Buffer.from(ragText(index)), "materiale.txt", { type: "text/plain" }), purpose: "assistants", expires_after: { anchor: "created_at", seconds: retentionDays * 86400 } }, { signal });
           record = { ...record, fileId: file.id, createdAt: Date.now(), ready: false };
           await writeRagRecord(key, record);
         }
         if (!record.vectorStoreId) {
-          const store = await api.vectorStores.create({ name: `pdf-${pdfHash(bytes)}`, file_ids: [record.fileId!], chunking_strategy: { type: "static", static: { max_chunk_size_tokens: 800, chunk_overlap_tokens: 150 } }, expires_after: { anchor: "last_active_at", days: 7 } }, { signal });
+          const store = await api.vectorStores.create({ name: `pdf-${pdfHash(bytes)}`, file_ids: [record.fileId!], chunking_strategy: { type: "static", static: { max_chunk_size_tokens: 800, chunk_overlap_tokens: 150 } }, expires_after: { anchor: "last_active_at", days: retentionDays } }, { signal });
           record = { ...record, vectorStoreId: store.id };
           await writeRagRecord(key, record);
         }
@@ -76,7 +78,13 @@ async function ensureIndex(bytes: Uint8Array, signal?: AbortSignal) {
   }
   const result = await task; signal?.throwIfAborted(); return result;
 }
-function ignoreMissing(error: unknown) { if ((error as { status?: number }).status !== 404) throw error; }
+function expiredStore(error: unknown) {
+  return error instanceof OpenAI.APIError && error.status === 400 &&
+    error.code === "expired" && error.param === "vector_store_id";
+}
+function ignoreMissing(error: unknown) {
+  if (!expiredStore(error) && (error as { status?: number }).status !== 404) throw error;
+}
 
 /** Treat chunk markers as hints and verify each excerpt against the original page. */
 export function verifiedRagHits(index: PdfTextIndex, results: { file_id: string; score: number; content: { type: string; text: string }[] }[], fileId: string, allowedPages?: number[]): PdfSearchHit[] {
@@ -117,13 +125,19 @@ export async function retrievePdf(bytes: Uint8Array, question: string, allowedPa
       }).slice(0, 10);
       return { index, hits };
     } catch (error) {
-      if (attempt || (error as { status?: number }).status !== 404) throw error;
+      if (attempt || (!expiredStore(error) && (error as { status?: number }).status !== 404)) throw error;
       // A provider-expired/deleted store must never turn into a full-PDF fallback.
       await withRagLease(key, async () => {
         const record = await ragRecord(key);
         // Another request may already have rebuilt the failed store while we waited.
         if (failedStoreId && record.vectorStoreId && record.vectorStoreId !== failedStoreId) return;
         if (record.vectorStoreId) await client().vectorStores.delete(record.vectorStoreId).catch(ignoreMissing);
+        // Older stores can expire before their uploaded files.
+        if (expiredStore(error) && usable(record)) {
+          const { fileId, createdAt, owner, leaseUntil } = record;
+          await writeRagRecord(key, { fileId, createdAt, owner, leaseUntil, ready: false });
+          return;
+        }
         if (record.fileId) await client().files.delete(record.fileId).catch(ignoreMissing);
         await writeRagRecord(key, { owner: record.owner, leaseUntil: record.leaseUntil });
       }, signal);

@@ -58,10 +58,37 @@ test("identical PDFs share a persistent OpenAI index; expired stores rebuild wit
   const record = await ragRecord(ragKey(pdfHash(bytes)));
   assert.equal(record.ready, true);
   assert.equal(record.usageBytes, 1024);
+  assert.deepEqual(provider.calls.find(call => call.url.endsWith("/vector_stores"))?.body.expires_after,
+    { anchor: "last_active_at", days: 30 });
+  await writeRagRecord(ragKey(pdfHash(bytes)), { ...record, createdAt: Date.now() - 29.5 * 86400_000 });
+  await retrievePdf(bytes, "entropia");
+  assert.equal((await ragRecord(ragKey(pdfHash(bytes)))).vectorStoreId, record.vectorStoreId);
   provider.stores.clear();
   const rebuilt = await Promise.all([retrievePdf(bytes, "entropia"), retrievePdf(bytes, "sistema")]);
   assert.ok(rebuilt.every(result => result.hits.length));
   assert.equal(provider.calls.filter(call => call.url.endsWith("/files")).length, 2);
+});
+
+test("400 expired vector_store_id rebuilds the store and reuses the uploaded file", async t => {
+  await environment(t);
+  const provider = ragProvider(), bytes = await pdfBytes(), key = ragKey(pdfHash(bytes));
+  const fetch = provider.wrap(async () => { throw new Error("Unexpected request"); });
+  globalThis.fetch = fetch;
+  await retrievePdf(bytes, "entropia");
+  const before = await ragRecord(key);
+  assert.ok(before.vectorStoreId);
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("/vector_stores/" + before.vectorStoreId)) {
+      return Response.json({ error: { message: "Expired", code: "expired", param: "vector_store_id" } }, { status: 400 });
+    }
+    return fetch(url, init);
+  };
+  const result = await retrievePdf(bytes, "entropia");
+  const after = await ragRecord(key);
+  assert.ok(result.hits.length && after.ready);
+  assert.notEqual(after.vectorStoreId, before.vectorStoreId);
+  assert.equal(after.fileId, before.fileId);
+  assert.equal(provider.calls.filter(call => call.url.endsWith("/files")).length, 1);
 });
 
 test("interrupted indexing resumes the uploaded file and local leases serialize writes", async t => {
